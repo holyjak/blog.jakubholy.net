@@ -25,7 +25,7 @@ visible_ids - id, parent of matches + all ancestors
 relevant_sort_paths - add array of sort values to each relevant vertex
                       so we get parents sorted before children
 counted_results - add counts of visible children/all matches/all roots,
-                  leveraging window fns
+                  leveraging window fns*
 child_counts - counted_results puts child counts on the children, here we
                pull them up to the parents
 -- Query:
@@ -36,11 +36,13 @@ CTEs make this monster query somewhat understandable. The problem is, as mention
 
 There are a few tricks you can do to prevent some of its worst decisions. Disable JIT for the query. Marking selected CTEs `materialized` so it doesn't try to inline them and execute an expensive query for each row. Replacing a table lookup with building a JSON structure and looking up values there, instead of scanning said table repeatedly (true story). Building a query more tuned to the data needed, sacrificing elegance and reuse for performance, paying the complexity tax. But at the end you are just fighting the model and its limitations, and you can never win.
 
+\*) https://www.postgresql.org/docs/current/tutorial-window.html[Window functions] are neat for calculating stats, but its antoher "leaky abstraction," which may kill your performance when sorting is involved: without them, the DB may do a https://github.com/Bright98/pgexplain/blob/master/docs/rules/top_n_heapsort.md[top-N heapsort], while adding a window fn may force a full sort (https://www.database-execution-plan.com/execution-plan-fundamentals/window-functions-and-top-n-plans/[this article seems relevant])
+
 == Query planner is amazing and terrible
 
 The idea of SQL is that you declare the data you want, and a query planner figures out the most efficient way to get them. This is amazing when it works, which is most of the time. The catch is that the planner relies on statistics and other data to figure out what is efficient (hash join? repeated table scan? index?). It knows a little bit about your query - which tables and columns it reads etc. - but can't really know how much data each part of the query will produce. And when its guesses go wrong, it goes very wrong. It makes bad decisions and easily makes your query 100x slower. There is little you can do about it.
 
-One problem is CTEs, as described above. Another one is uneven data. In our case, we have the `vertex` and `vertex_type` tables. The planner knows that on average, there are about 10 vertices of a given type. It also knows which types are more popular, but if the type is a parameter to your query (`?`) and not its literal part then it can't take it into account and falls back to the base estimate, e.g. 10 in this case. You then query for a popular type that has 100k vertices and 💥.
+One problem is CTEs, as described above. Another one is uneven data. In our case, we have the `vertex` and `vertex_type` tables. The planner knows that on average, there are about 10 vertices of a given type. It also knows which types are more popular, but if the type is https://docs.oracle.com/en/java/javase/27/docs/api/java.sql/java/sql/PreparedStatement.html[a parameter to your query] and not its literal part then it can't take it into account and falls back to the base estimate, e.g. 10 in this case. You then query for a popular type that has 100k vertices and 💥.
 
 == Limitations of the table and indices model
 
